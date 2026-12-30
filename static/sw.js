@@ -1,5 +1,5 @@
-// Remanso PRO v4.0 Service Worker - Offline-Ready PWA
-const CACHE_NAME = 'remanso-cache-v4';
+// Remanso PRO v4.1 Service Worker - Offline-Ready PWA
+const CACHE_NAME = 'remanso-cache-v5';
 const PRECACHE_ASSETS = [
   '/',
   '/manifest.json',

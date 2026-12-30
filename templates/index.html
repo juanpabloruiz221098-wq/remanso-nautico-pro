@@ -7758,6 +7758,12 @@ html.night-vision-mode img:not(.leaflet-tile) {
         ws.onmessage = (event) => {
           try {
             const payload = JSON.parse(event.data);
+            if (payload && payload.hydro && payload.hydro.is_live === false && lastTelemetryPayload && lastTelemetryPayload.hydro && lastTelemetryPayload.hydro.port_id === payload.port_id && lastTelemetryPayload.hydro.is_live === true) {
+              payload.hydro = lastTelemetryPayload.hydro;
+            }
+            if (payload && payload.hydro && payload.hydro.evac_level_m != null && payload.hydro.evacuation_level_m == null) {
+              payload.hydro.evacuation_level_m = payload.hydro.evac_level_m;
+            }
             if (payload && payload.weather && lastTelemetryPayload && lastTelemetryPayload.weather) {
               if (!payload.weather.hourly_wind || !payload.weather.hourly_wind.length) {
                 payload.weather.hourly_wind = lastTelemetryPayload.weather.hourly_wind;
@@ -7838,8 +7844,8 @@ html.night-vision-mode img:not(.leaflet-tile) {
     async function fetchRealRiverHistory(portId) {
       const geo = (typeof PORT_GEO !== 'undefined' && PORT_GEO[portId]) ? PORT_GEO[portId] : { inaSeriesId: 34, defaultLevel: 3.89 };
       const seriesId = geo.inaHistorySeriesId || geo.inaSeriesId || 34;
-      const past = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10) + 'T00:00:00';
-      const fut = new Date(Date.now() + 86400000).toISOString().slice(0, 10) + 'T00:00:00';
+      const past = new Date(Date.now() - 8 * 86400000).toISOString().slice(0, 19) + 'Z';
+      const fut = new Date(Date.now() + 12 * 3600 * 1000).toISOString().slice(0, 19) + 'Z';
 
       try {
         let obs = null;
@@ -7855,7 +7861,7 @@ html.night-vision-mode img:not(.leaflet-tile) {
         if (!obs) {
           const url = 'https://alerta.ina.gob.ar/a5/obs/puntual/observaciones?series_id=' + seriesId + '&timestart=' + past + '&timeend=' + fut;
           const ctrl = new AbortController();
-          const tid = setTimeout(() => ctrl.abort(), 4000);
+          const tid = setTimeout(() => ctrl.abort(), 8000);
           const res = await fetch(url, { signal: ctrl.signal, cache: 'no-cache' });
           clearTimeout(tid);
           if (res.ok) {
@@ -7917,7 +7923,7 @@ html.night-vision-mode img:not(.leaflet-tile) {
           const res = await fetch(apiUrl);
           if (res.ok) {
             const history = await res.json();
-            if (Array.isArray(history) && history.length > 0) {
+            if (Array.isArray(history) && history.length > 0 && history.some(h => h.is_live !== false)) {
               lastPortHistoryData = history.map(h => ({
                 date: h.date,
                 time: h.time,
@@ -8032,21 +8038,21 @@ html.night-vision-mode img:not(.leaflet-tile) {
       },
       'villa_constitucion': { 
         prefName: 'VILLA CONSTITUCION', 
-        inaSeriesId: 37, 
-        inaHistorySeriesId: 37, 
+        inaSeriesId: 35, 
+        inaHistorySeriesId: 35, 
         lat: -33.23, lon: -60.33, 
         river: 'Río Paraná (Sur)', 
-        alert: 4.8, evac: 5.1, 
+        alert: 4.5, evac: 4.8, 
         defaultLevel: 2.22, 
         name: 'Villa Constitución / Arroyo Pavón',
-        stationName: 'Hidrómetro Villa Constitución (PNA)'
+        stationName: 'Hidrómetro Villa Constitución (PNA / INA)'
       }
     };
 
     async function fetchLiveHydroData(portId) {
       const geo = PORT_GEO[portId] || PORT_GEO['rosario'];
 
-      // Intento 1: Si pertenece a la red de Prefectura Naval Argentina (Río Paraná)
+      // Intento 1: Puente nativo Android directo a Prefectura Naval Argentina (Río Paraná)
       if (geo.prefName) {
         try {
           if (window.AndroidBridge && typeof window.AndroidBridge.fetchLivePrefectura === 'function') {
@@ -8055,16 +8061,19 @@ html.night-vision-mode img:not(.leaflet-tile) {
               const parsed = JSON.parse(raw);
               if (parsed && parsed[geo.prefName]) {
                 const st = parsed[geo.prefName];
+                const lvlNum = Number(st.level);
+                const varNum = Number(st.variation);
                 return {
                   port_id: portId,
                   port_name: geo.name,
                   river_name: geo.river,
-                  water_level_m: Number(st.level),
-                  variation_24h_m: Number(st.variation),
+                  water_level_m: lvlNum,
+                  variation_24h_m: varNum,
                   state_label: (st.state || 'ESTACIONARIO').toUpperCase(),
-                  trend: Number(st.variation) > 0.02 ? 'creciente' : (Number(st.variation) < -0.02 ? 'bajante' : 'estacionario'),
+                  trend: varNum > 0.02 ? 'creciente' : (varNum < -0.02 ? 'bajante' : 'estacionario'),
                   last_reading_time: `${st.date_time} (PNA Oficial)`,
                   data_source: 'Prefectura Naval Argentina (Oficial en Vivo)',
+                  is_live: true,
                   alert_level_m: geo.alert,
                   evacuation_level_m: geo.evac
                 };
@@ -8072,35 +8081,39 @@ html.night-vision-mode img:not(.leaflet-tile) {
             }
           }
         } catch (e) {}
-
-        const base = getActiveServerBase();
-        if (base) {
-          try {
-            const ctrl = new AbortController();
-            const tid = setTimeout(() => ctrl.abort(), 2000);
-            const res = await fetch(base + '/api/metrics/' + portId, { signal: ctrl.signal });
-            clearTimeout(tid);
-            if (res.ok) {
-              const d = await res.json();
-              if (d && d.hydro && d.hydro.water_level_m != null) {
-                return d.hydro;
-              }
-            }
-          } catch (e) {}
-        }
       }
 
-      // Intento 2: Consulta en vivo a la API Oficial INA / RHN-SAT (Funciona para Carcarañá, Paraná y toda la cuenca)
+      // Intento 2: Servidor Remanso (Render / Local) — solo aceptar si devolvió lectura oficial en vivo (is_live !== false)
+      const base = getActiveServerBase();
+      if (base) {
+        try {
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), 6500);
+          const res = await fetch(base + '/api/metrics/' + portId, { signal: ctrl.signal, cache: 'no-cache' });
+          clearTimeout(tid);
+          if (res.ok) {
+            const d = await res.json();
+            const srcStr = String(d?.hydro?.data_source || '');
+            const isValidLive = d && d.hydro && d.hydro.water_level_m != null &&
+              d.hydro.is_live !== false &&
+              !/modelo cuenca|sin conexión/i.test(srcStr);
+            if (isValidLive) {
+              return { ...d.hydro, is_live: true, evacuation_level_m: d.hydro.evacuation_level_m ?? d.hydro.evac_level_m ?? geo.evac };
+            }
+          }
+        } catch (e) {}
+      }
+
+      // Intento 3: Consulta directa en vivo a la API Oficial INA / RHN-SAT (CORS=* para Paraná y Carcarañá)
       const seriesList = [geo.inaSeriesId, geo.fallbackSeriesId].filter(Boolean);
       for (const sid of seriesList) {
         try {
-          const isDaily = (sid === 34 || sid === 33 || sid === 26522 || sid === 38190);
+          const isDaily = (sid === 34 || sid === 33 || sid === 32 || sid === 35 || sid === 26522 || sid === 38190);
           let obs = null;
 
-          // Intento 1: Puente nativo Android para INA (máxima velocidad y sin bloqueos de red)
           if (window.AndroidBridge && typeof window.AndroidBridge.fetchLiveIna === 'function') {
             try {
-              const raw = window.AndroidBridge.fetchLiveIna(sid, isDaily ? 4 : 2);
+              const raw = window.AndroidBridge.fetchLiveIna(sid, isDaily ? 5 : 2);
               if (raw && raw.length > 5) {
                 const parsed = JSON.parse(raw);
                 if (Array.isArray(parsed) && parsed.length > 0) obs = parsed;
@@ -8108,11 +8121,10 @@ html.night-vision-mode img:not(.leaflet-tile) {
             } catch (e) {}
           }
 
-          // Intento 2: Fetch HTTP estándar
           if (!obs) {
-            const pastMs = isDaily ? 4 * 86400000 : 48 * 3600 * 1000;
-            const past = new Date(Date.now() - pastMs).toISOString().slice(0, 19);
-            const fut = new Date(Date.now() + 12 * 3600 * 1000).toISOString().slice(0, 19);
+            const pastMs = isDaily ? 6 * 86400000 : 48 * 3600 * 1000;
+            const past = new Date(Date.now() - pastMs).toISOString().slice(0, 19) + 'Z';
+            const fut = new Date(Date.now() + 12 * 3600 * 1000).toISOString().slice(0, 19) + 'Z';
             const url = 'https://alerta.ina.gob.ar/a5/obs/puntual/observaciones?series_id=' + sid + '&timestart=' + past + '&timeend=' + fut;
 
             const ctrl = new AbortController();
@@ -8126,36 +8138,42 @@ html.night-vision-mode img:not(.leaflet-tile) {
           }
 
           if (obs && Array.isArray(obs) && obs.length > 0) {
-            if (Array.isArray(obs) && obs.length > 0) {
-              const latest = obs[obs.length - 1];
+            const validObs = obs.filter(o => o && o.valor != null && o.timestart).sort((a, b) => a.timestart.localeCompare(b.timestart));
+            if (validObs.length > 0) {
+              const latest = validObs[validObs.length - 1];
+              const latestVal = Math.round(Number(latest.valor) * 100) / 100;
               const latestTime = new Date(latest.timestart).getTime();
               const target24hAgo = latestTime - 24 * 3600 * 1000;
-              let obs24 = obs[0];
+              let obs24 = validObs[0];
               let minDiff = Infinity;
-              for (const o of obs) {
+              for (const o of validObs.slice(0, -1)) {
                 const diff = Math.abs(new Date(o.timestart).getTime() - target24hAgo);
                 if (diff < minDiff) {
                   minDiff = diff;
                   obs24 = o;
                 }
               }
-              const var24 = Math.round((Number(latest.valor) - Number(obs24.valor)) * 100) / 100;
+              const var24 = Math.round((latestVal - Number(obs24.valor)) * 100) / 100;
               const dObj = new Date(latest.timestart);
               const dateStr = dObj.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' }) + ' ' + dObj.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) + ' hs';
               const trend = var24 > 0.02 ? 'creciente' : (var24 < -0.02 ? 'bajante' : 'estacionario');
-              const stateLabel = var24 > 0.02 ? 'EN CRECIENTE' : (var24 < -0.02 ? 'EN BAJANTE' : 'ESTACIONARIO');
+              const baseState = var24 > 0.02 ? 'EN CRECIENTE' : (var24 < -0.02 ? 'EN BAJANTE' : 'ESTACIONARIO');
+              const stateLabel = (geo.evac && latestVal >= geo.evac)
+                ? `EVACUACIÓN (${baseState})`
+                : ((geo.alert && latestVal >= geo.alert) ? `ALERTA (${baseState})` : baseState);
               const isCarc = portId.startsWith('carcarana') || portId === 'timbues';
 
               return {
                 port_id: portId,
                 port_name: geo.name,
                 river_name: geo.river,
-                water_level_m: Number(latest.valor),
+                water_level_m: latestVal,
                 variation_24h_m: var24,
                 trend: trend,
                 state_label: stateLabel,
                 last_reading_time: `${dateStr} (${isCarc ? 'INA / SAT Carcarañá' : (geo.prefName ? 'INA/PNA Oficial' : 'INA Oficial')})`,
-                data_source: isCarc ? 'INA • Red Hidrológica Nacional (SAT Cuenca Carcarañá)' : 'INA • Instituto Nacional del Agua (Puntual)',
+                data_source: isCarc ? 'INA • Red Hidrológica Nacional (SAT Cuenca Carcarañá)' : 'INA / Prefectura Naval Argentina (Oficial en Vivo)',
+                is_live: true,
                 alert_level_m: geo.alert,
                 evacuation_level_m: geo.evac
               };
@@ -8323,8 +8341,9 @@ html.night-vision-mode img:not(.leaflet-tile) {
           currentTelemetry.hydro.trend = hydroData.trend || (hydroData.variation_24h_m > 0.02 ? 'creciente' : (hydroData.variation_24h_m < -0.02 ? 'bajante' : 'estacionario'));
           currentTelemetry.hydro.last_reading_time = hydroData.last_reading_time;
           currentTelemetry.hydro.data_source = hydroData.data_source;
+          currentTelemetry.hydro.is_live = hydroData.is_live !== false;
           if (hydroData.alert_level_m) currentTelemetry.hydro.alert_level_m = hydroData.alert_level_m;
-          if (hydroData.evacuation_level_m) currentTelemetry.hydro.evacuation_level_m = hydroData.evacuation_level_m;
+          if (hydroData.evacuation_level_m || hydroData.evac_level_m) currentTelemetry.hydro.evacuation_level_m = hydroData.evacuation_level_m || hydroData.evac_level_m;
         }
 
         let hasLiveWeather = false;
@@ -8427,7 +8446,7 @@ html.night-vision-mode img:not(.leaflet-tile) {
       const cached = StorageEngine.get(StorageEngine.KEYS.LAST_TELEMETRY, null);
       const isFreshCache = cached && cached.port_id === portId && cached.saved_at && (Date.now() - cached.saved_at < 20 * 60 * 1000);
       const cachedWeather = (isFreshCache && cached.weather && cached.weather.hourly_wind && cached.weather.hourly_wind.length) ? cached.weather : null;
-      const cachedHydro = (isFreshCache && cached.hydro && cached.hydro.port_id === portId && cached.hydro.water_level_m) ? cached.hydro : null;
+      const cachedHydro = (isFreshCache && cached.hydro && cached.hydro.port_id === portId && cached.hydro.water_level_m && cached.hydro.is_live !== false && !/modelo cuenca|sin conexión/i.test(String(cached.hydro.data_source || ''))) ? cached.hydro : null;
 
       return {
         port_id: portId,
@@ -20189,8 +20208,9 @@ Instrucciones:
 
       const geo = (typeof PORT_GEO !== 'undefined' && PORT_GEO[portId]) ? PORT_GEO[portId] : { lat: -32.9468, lon: -60.6393, name: 'Rosario (Paraná)' };
       const hydro = (typeof lastTelemetryPayload !== 'undefined' && lastTelemetryPayload && lastTelemetryPayload.hydro) ? lastTelemetryPayload.hydro : null;
-      const hydroLevel = hydro && hydro.level_m != null ? Number(hydro.level_m) : null;
-      const hydroTrend = hydro ? (hydro.state || hydro.trend || '') : '';
+      const rawHydroLvl = hydro ? (hydro.water_level_m != null ? hydro.water_level_m : hydro.level_m) : null;
+      const hydroLevel = rawHydroLvl != null ? Number(rawHydroLvl) : null;
+      const hydroTrend = hydro ? (hydro.state_label || hydro.state || hydro.trend || '') : '';
 
       let hourly = null;
       try {
@@ -20375,15 +20395,15 @@ Instrucciones:
       if (fac.type === 'prefectura') {
         return { text: '🚨 Guardia Operativa 24 hs • VHF Canal 16', color: '#fca5a5' };
       }
-      let rawLvl = (typeof lastTelemetryPayload !== 'undefined' && lastTelemetryPayload?.hydro?.level_m != null)
-        ? Number(lastTelemetryPayload.hydro.level_m)
-        : null;
+      const curH = (typeof lastTelemetryPayload !== 'undefined' && lastTelemetryPayload && lastTelemetryPayload.hydro) ? lastTelemetryPayload.hydro : null;
+      let rawLvl = curH ? (curH.water_level_m != null ? Number(curH.water_level_m) : (curH.level_m != null ? Number(curH.level_m) : null)) : null;
       if (rawLvl == null || !isFinite(rawLvl)) {
         const cachedTel = StorageEngine.get(StorageEngine.KEYS.LAST_TELEMETRY, null);
-        if (cachedTel && cachedTel.hydro && cachedTel.hydro.level_m != null) {
-          rawLvl = Number(cachedTel.hydro.level_m);
+        const ch = cachedTel && cachedTel.hydro ? cachedTel.hydro : null;
+        if (ch && (ch.water_level_m != null || ch.level_m != null)) {
+          rawLvl = Number(ch.water_level_m != null ? ch.water_level_m : ch.level_m);
         } else {
-          const domLvl = document.getElementById('riverLevelVal');
+          const domLvl = document.getElementById('riverLevelVal') || document.getElementById('statHydroLevel');
           if (domLvl) {
             const parsed = parseFloat((domLvl.textContent || '').replace(',', '.'));
             if (isFinite(parsed)) rawLvl = parsed;
