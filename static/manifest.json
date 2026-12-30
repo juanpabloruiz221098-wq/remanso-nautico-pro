@@ -1,0 +1,27 @@
+{
+  "id": "/",
+  "name": "Remanso PRO - Telemetría Náutica & Pesca Deportiva",
+  "short_name": "Remanso",
+  "description": "Telemetría en vivo del Paraná y Carcarañá, Planificador 72h, Bajadas de Lanchas, Tarjetas Trofeo y Simulador de Pesca PRO.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#020617",
+  "theme_color": "#0f172a",
+  "orientation": "any",
+  "categories": ["sports", "weather", "navigation"],
+  "icons": [
+    {
+      "src": "/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

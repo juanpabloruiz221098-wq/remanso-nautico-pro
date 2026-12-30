@@ -1,0 +1,17 @@
+# Python & virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Environment & secrets
+.env
+.env.*
+
+# Logs & OS clutter
+*.log
+.DS_Store
+Thumbs.db
+*.tmp
